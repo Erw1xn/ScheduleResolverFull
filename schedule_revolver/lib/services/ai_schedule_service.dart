@@ -1,5 +1,4 @@
 import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import '../models/task_model.dart';
@@ -10,6 +9,7 @@ class AiScheduleService extends ChangeNotifier {
   bool _isLoading = false;
   String? _errorMessage;
 
+  // Note: Keep your API Key secure
   final String _apiKey = '';
 
   ScheduleAnalysis? get currentAnalysis => _currentAnalysis;
@@ -17,70 +17,104 @@ class AiScheduleService extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   Future<void> analyzeSchedule(List<TaskModel> tasks) async {
-    if (_apiKey.isEmpty || tasks.isEmpty) return;
+    if (_apiKey.isEmpty || tasks.isEmpty) {
+      _errorMessage = "No tasks to analyze.";
+      notifyListeners();
+      return;
+    }
+
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
-
     try {
-
+      // 1. Corrected model name
       final model = GenerativeModel(model: 'gemini-2.5-flash', apiKey: _apiKey);
+
+      // Convert tasks to a readable format for the AI
       final taskJson = jsonEncode(tasks.map((t) => t.toJson()).toList());
 
-        final prompt = '''
-        
-        You are an expert student scheduling assistant. The user has provided the following tasks for their day in JSON format:
+      // 2. Cleaned and improved prompt with 12-hour time instructions
+      final prompt = '''
+        You are an expert student scheduling assistant in the Philippines. 
+        The user has provided the following tasks:
         $taskJson
         
-        Your job is to analyze these tasks, identify any overlaps or conflicts in their start and end times, and suggest a better balanced schedule,
-        consider their urgency, importance, and required energy level.
+        Your job:
+        - Identify overlaps or conflicts in start and end times.
+        - Suggest a balanced schedule based on urgency and importance.
+        - IMPORTANT: All times in your response MUST be in 12-hour AM/PM format (e.g., 8:30 AM, 2:00 PM).
         
-        Please Provide exactly 4 sections of markdown text:
-        1. ### Detected Conflicts 
-        List any scheduling conflicts or state that there are name.
-        2. ### Ranked tasks
-        Rank Which tasks need attention first based on urgency, importance, and energy, provide a brief reason for each.      } catch (e, s) {
-        3. ### Recommended Schedule
-        Provide a revised daily timeline view adjusting the task times to resolve conflicts and balance the students wordload, study time and rest.
-        4. ### Explanation
-        Explain why this recommendation was made in simple language that a student would easily understand.
+        Provide exactly these 4 sections:
         
-        Ensure the markdown is well-formatted and easy to read. Do not include extra text outside of these headers.
+        ### Detected Conflicts
+        List any scheduling conflicts or state "None" if there are none.
+        
+        ### Ranked Tasks
+        Rank tasks by priority with a brief reason why.
+        
+        ### Recommended Schedule
+        Provide a revised daily timeline. Ensure you use the 12-hour format for all times.
+        
+        ### Explanation
+        A simple explanation of why this schedule works best for the student.
+        
+        Do not include extra text or markdown formatting outside of these 4 headers.
        ''';
 
-        final content = [Content.text(prompt)];
-        final response = await model.generateContent(content);
+      final content = [Content.text(prompt)];
+      final response = await model.generateContent(content);
 
-        _currentAnalysis = _parseResponse(response.text ?? '');
+      if (response.text != null && response.text!.isNotEmpty) {
+        _currentAnalysis = _parseResponse(response.text!);
+      } else {
+        _errorMessage = "AI returned an empty response.";
+      }
 
     } catch (e) {
-      _errorMessage = 'Failed: \$e';
+      _errorMessage = 'Failed to connect to AI: $e';
+      debugPrint("AI ERROR: $e");
     } finally {
       _isLoading = false;
       notifyListeners();
-
     }
-
   }
 
-  ScheduleAnalysis _parseResponse (String fullText) {
-    String conflicts = "", rankedTasks = "", recommendedSchedule = "", explanation = '';
+  // 3. Fixed the parsing logic to map data to the correct variables
+  ScheduleAnalysis _parseResponse(String fullText) {
+    String conflicts = "None";
+    String rankedTasks = "";
+    String recommendedSchedule = "";
+    String explanation = "";
 
-    final sections = fullText.split("### ");
+    // Split by the '###' marker
+    final sections = fullText.split("###");
+
     for (var section in sections) {
-      if (section.startsWith('Detected Conflicts')) conflicts = section.replaceFirst('Detected Conflicts', '').trim();
-      else if (section.startsWith("Ranked Task")) rankedTasks = section.replaceFirst('Ranked Tasks', '').trim();
-      else if (section.startsWith("Recommended Schedule")) rankedTasks = section.replaceFirst('Recommended Schedule', '').trim();
-      else if (section.startsWith("Explanation")) rankedTasks = section.replaceFirst('Explanation', '').trim();
+      final trimmed = section.trim();
+      if (trimmed.isEmpty) continue;
+
+      if (trimmed.startsWith('Detected Conflicts')) {
+        conflicts = trimmed.replaceFirst('Detected Conflicts', '').trim();
+      } else if (trimmed.startsWith("Ranked Tasks")) {
+        rankedTasks = trimmed.replaceFirst('Ranked Tasks', '').trim();
+      } else if (trimmed.startsWith("Recommended Schedule")) {
+        recommendedSchedule = trimmed.replaceFirst('Recommended Schedule', '').trim();
+      } else if (trimmed.startsWith("Explanation")) {
+        explanation = trimmed.replaceFirst('Explanation', '').trim();
+      }
+    }
+
+    // Fallback if formatting was weird
+    if (rankedTasks.isEmpty && recommendedSchedule.isEmpty) {
+      explanation = fullText;
     }
 
     return ScheduleAnalysis(
-        conflicts: conflicts,
-        rankedTasks: rankedTasks,
-        recommendedSchedule: recommendedSchedule,
-        explanation: explanation
+      conflicts: conflicts,
+      rankedTasks: rankedTasks,
+      recommendedSchedule: recommendedSchedule,
+      explanation: explanation,
     );
   }
-
 }

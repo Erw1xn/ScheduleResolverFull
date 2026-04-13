@@ -30,6 +30,7 @@ class ScheduleResolverApp extends StatelessWidget {
         useMaterial3: true,
         textTheme: GoogleFonts.interTextTheme(Theme.of(context).textTheme),
       ),
+      debugShowCheckedModeBanner: false,
       home: const DashboardScreen(),
     );
   }
